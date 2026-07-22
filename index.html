@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TripWire — Real-Time Boundary Crossing Analytics</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#F8FAFC;
+    --surface:#FFFFFF;
+    --surface-alt:#F1F5F9;
+    --border:#E2E8F0;
+    --border-strong:#CBD5E1;
+    --text:#0F172A;
+    --text-dim:#64748B;
+    --text-mute:#94A3B8;
+    --brand:#1E1B4B;
+    --live:#059669;
+    --cross:#DB2777;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--text);font-family:'Inter',sans-serif;}
+  .app{display:flex;flex-direction:column;min-height:100vh;}
+
+  header{
+    display:flex;align-items:center;justify-content:space-between;
+    padding:18px 28px;border-bottom:1px solid var(--border);background:var(--surface);
+  }
+  .brand{display:flex;align-items:center;gap:10px;}
+  .brand .mark{
+    width:10px;height:10px;border-radius:3px;background:var(--brand);
+  }
+  .brand h1{font-size:17px;margin:0;font-weight:700;color:var(--brand);}
+  .brand span{color:var(--text-mute);font-size:12px;}
+  .status{
+    font-size:12px;color:var(--text-dim);display:flex;align-items:center;gap:8px;
+    background:var(--surface-alt);padding:5px 12px;border-radius:20px;
+  }
+  .status .dot{width:7px;height:7px;border-radius:50%;background:var(--text-mute);}
+  .status.live{color:var(--live);background:rgba(5,150,105,0.08);}
+  .status.live .dot{background:var(--live);animation:pulse 1.4s infinite;}
+  @keyframes pulse{0%,100%{opacity:1;}50%{opacity:.35;}}
+
+  main{display:flex;flex:1;gap:1px;background:var(--border);flex-wrap:wrap;}
+  .feed-panel{flex:2;min-width:340px;background:var(--bg);display:flex;flex-direction:column;}
+  .video-wrap{
+    position:relative;flex:1;min-height:360px;background:#0F172A;
+    display:flex;align-items:center;justify-content:center;overflow:hidden;
+  }
+  video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;}
+  canvas{position:absolute;inset:0;width:100%;height:100%;}
+  .placeholder{
+    position:relative;z-index:2;text-align:center;color:#94A3B8;font-size:13px;
+  }
+
+  .feed-controls{
+    display:flex;align-items:center;gap:18px;padding:14px 20px;
+    border-top:1px solid var(--border);background:var(--surface);flex-wrap:wrap;
+  }
+  button{
+    font-size:13px;background:var(--brand);border:1px solid var(--brand);color:#fff;
+    padding:9px 16px;border-radius:8px;cursor:pointer;font-weight:500;
+    transition:opacity .15s;
+  }
+  button:hover{opacity:0.9;}
+  button.secondary{background:var(--surface);color:var(--text-dim);border:1px solid var(--border-strong);}
+  button.secondary:hover{background:var(--surface-alt);}
+  .slider-group{display:flex;align-items:center;gap:10px;flex:1;min-width:200px;}
+  .slider-group label{font-size:12px;color:var(--text-dim);white-space:nowrap;}
+  input[type=range]{flex:1;accent-color:var(--brand);}
+
+  .side-panel{flex:1;min-width:280px;background:var(--surface);display:flex;flex-direction:column;}
+  .side-panel h2{
+    font-size:12px;letter-spacing:1px;color:var(--text-dim);margin:0;
+    padding:16px 20px 10px;border-bottom:1px solid var(--border);text-transform:uppercase;font-weight:600;
+  }
+  .counts{flex:1;overflow-y:auto;padding:12px 16px;display:flex;flex-direction:column;gap:8px;}
+  .count-row{
+    display:flex;justify-content:space-between;align-items:center;
+    padding:9px 12px;border-radius:8px;
+  }
+  .count-row .cls{font-size:12px;text-transform:capitalize;font-weight:600;}
+  .count-row .val{font-size:17px;font-weight:700;}
+  .empty-note{padding:8px 4px;color:var(--text-mute);font-size:13px;line-height:1.5;}
+
+  footer.log-terminal{
+    background:var(--surface-alt);border-top:1px solid var(--border);
+    font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--text-dim);
+    height:150px;overflow-y:auto;padding:10px 20px;
+  }
+  footer.log-terminal .line{margin:2px 0;}
+  footer.log-terminal .line.cross{color:var(--cross);font-weight:500;}
+  footer.log-terminal .line.sys{color:var(--live);}
+
+  .boundary-flash{animation:flash .4s ease;}
+  @keyframes flash{0%{opacity:1;}100%{opacity:0.4;}}
+
+  @media (max-width:720px){
+    header{padding:14px 16px;}
+    .feed-controls{flex-direction:column;align-items:stretch;}
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <header>
+    <div class="brand">
+      <div class="mark"></div>
+      <div>
+        <h1>TripWire</h1>
+        <span>Boundary crossing analytics</span>
+      </div>
+    </div>
+    <div class="status" id="statusBadge">
+      <div class="dot"></div>
+      <span id="statusText">Standby</span>
+    </div>
+  </header>
+
+  <main>
+    <section class="feed-panel">
+      <div class="video-wrap">
+        <video id="video" autoplay muted playsinline></video>
+        <canvas id="overlay"></canvas>
+        <div class="placeholder" id="placeholder">
+          Camera not active<br>press Start camera to begin monitoring
+        </div>
+      </div>
+      <div class="feed-controls">
+        <button id="startBtn">Start camera</button>
+        <div class="slider-group">
+          <label>Boundary position</label>
+          <input type="range" id="lineSlider" min="10" max="90" value="50">
+        </div>
+        <button id="resetBtn" class="secondary">Reset counts</button>
+      </div>
+    </section>
+
+    <aside class="side-panel">
+      <h2>Crossing ledger</h2>
+      <div class="counts" id="counts">
+        <div class="empty-note">No detections yet. Objects that cross the boundary line will be tallied here by class.</div>
+      </div>
+    </aside>
+  </main>
+
+  <footer class="log-terminal" id="log">
+    <div class="line sys">[SYSTEM] TripWire idle — awaiting camera start</div>
+  </footer>
+
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+<script>
+const video = document.getElementById('video');
+const overlay = document.getElementById('overlay');
+const ctx = overlay.getContext('2d');
+const startBtn = document.getElementById('startBtn');
+const resetBtn = document.getElementById('resetBtn');
+const lineSlider = document.getElementById('lineSlider');
+const countsEl = document.getElementById('counts');
+const logEl = document.getElementById('log');
+const placeholder = document.getElementById('placeholder');
+const statusBadge = document.getElementById('statusBadge');
+const statusText = document.getElementById('statusText');
+
+let model = null;
+let running = false;
+let trackedObjects = [];
+let nextId = 1;
+let counts = {};
+const MATCH_DIST = 90;
+const TRACK_TIMEOUT = 1000;
+
+const PALETTE = [
+  { stroke: '#7C3AED', bg: '#F5F3FF', text: '#4C1D95' },
+  { stroke: '#0891B2', bg: '#ECFEFF', text: '#164E63' },
+  { stroke: '#DB2777', bg: '#FDF2F8', text: '#831843' },
+  { stroke: '#D97706', bg: '#FFFBEB', text: '#92400E' },
+  { stroke: '#059669', bg: '#ECFDF5', text: '#065F46' }
+];
+function colorFor(cls) {
+  let h = 0;
+  for (let i = 0; i < cls.length; i++) h = (h * 31 + cls.charCodeAt(i)) >>> 0;
+  return PALETTE[h % PALETTE.length];
+}
+
+function log(msg, cls) {
+  const time = new Date().toLocaleTimeString('en-GB');
+  const div = document.createElement('div');
+  div.className = 'line' + (cls ? ' ' + cls : '');
+  div.textContent = `[${time}] ${msg}`;
+  logEl.appendChild(div);
+  logEl.scrollTop = logEl.scrollHeight;
+  while (logEl.children.length > 60) logEl.removeChild(logEl.firstChild);
+}
+
+function renderCounts() {
+  const keys = Object.keys(counts);
+  if (keys.length === 0) {
+    countsEl.innerHTML = '<div class="empty-note">No detections yet. Objects that cross the boundary line will be tallied here by class.</div>';
+    return;
+  }
+  countsEl.innerHTML = keys
+    .sort((a, b) => counts[b] - counts[a])
+    .map(k => {
+      const c = colorFor(k);
+      return `<div class="count-row" style="background:${c.bg}"><span class="cls" style="color:${c.text}">${k}</span><span class="val" style="color:${c.text}">${counts[k]}</span></div>`;
+    })
+    .join('');
+}
+
+function registerCrossing(cls) {
+  counts[cls] = (counts[cls] || 0) + 1;
+  renderCounts();
+  log(`${cls} crossed boundary → total ${counts[cls]}`, 'cross');
+  overlay.classList.add('boundary-flash');
+  setTimeout(() => overlay.classList.remove('boundary-flash'), 400);
+}
+
+function updateTracks(detections, lineY) {
+  const usedIds = new Set();
+  detections.forEach(det => {
+    const [x, y, w, h] = det.bbox;
+    const cx = x + w / 2, cy = y + h / 2;
+    let best = null, bestDist = Infinity;
+    trackedObjects.forEach(t => {
+      if (usedIds.has(t.id) || t.cls !== det.class) return;
+      const d = Math.hypot(t.cx - cx, t.cy - cy);
+      if (d < MATCH_DIST && d < bestDist) { bestDist = d; best = t; }
+    });
+    if (best) {
+      if ((best.cy < lineY && cy >= lineY) || (best.cy > lineY && cy <= lineY)) {
+        registerCrossing(det.class);
+      }
+      best.cx = cx; best.cy = cy; best.lastSeen = Date.now();
+      usedIds.add(best.id);
+    } else {
+      trackedObjects.push({ id: nextId++, cls: det.class, cx, cy, lastSeen: Date.now() });
+    }
+  });
+  trackedObjects = trackedObjects.filter(t => Date.now() - t.lastSeen < TRACK_TIMEOUT);
+}
+
+function drawFrame(detections, lineY) {
+  overlay.width = video.videoWidth;
+  overlay.height = video.videoHeight;
+  ctx.clearRect(0, 0, overlay.width, overlay.height);
+
+  ctx.setLineDash([10, 8]);
+  ctx.strokeStyle = '#DB2777';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(0, lineY);
+  ctx.lineTo(overlay.width, lineY);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  detections.forEach(det => {
+    const [x, y, w, h] = det.bbox;
+    const c = colorFor(det.class);
+    ctx.strokeStyle = c.stroke;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x, y, w, h);
+    ctx.fillStyle = c.stroke;
+    const label = `${det.class} ${(det.score * 100).toFixed(0)}%`;
+    ctx.font = '600 12px Inter';
+    const tw = ctx.measureText(label).width;
+    ctx.fillRect(x, y - 18, tw + 10, 18);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillText(label, x + 5, y - 5);
+  });
+}
+
+async function detectLoop() {
+  if (!running) return;
+  const lineY = (lineSlider.value / 100) * video.videoHeight;
+  const detections = await model.detect(video);
+  updateTracks(detections, lineY);
+  drawFrame(detections, lineY);
+  requestAnimationFrame(detectLoop);
+}
+
+async function startCamera() {
+  if (typeof cocoSsd === 'undefined' || typeof tf === 'undefined') {
+    log('Detection library failed to load from CDN. Check your internet connection and reopen the page (running via a local server instead of double-clicking the file also helps).', 'cross');
+    return;
+  }
+  startBtn.disabled = true;
+  startBtn.textContent = 'Loading model…';
+  try {
+    if (!model) {
+      log('Loading detection model (coco-ssd)…', 'sys');
+      model = await cocoSsd.load();
+    }
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    video.srcObject = stream;
+    await video.play();
+    placeholder.style.display = 'none';
+    statusBadge.classList.add('live');
+    statusText.textContent = 'Live';
+    running = true;
+    startBtn.textContent = 'Stop camera';
+    startBtn.disabled = false;
+    log('Camera started — monitoring boundary crossings', 'sys');
+    detectLoop();
+  } catch (err) {
+    log('Camera access denied or unavailable: ' + err.message, 'cross');
+    startBtn.textContent = 'Start camera';
+    startBtn.disabled = false;
+  }
+}
+
+function stopCamera() {
+  running = false;
+  const stream = video.srcObject;
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  video.srcObject = null;
+  placeholder.style.display = 'block';
+  statusBadge.classList.remove('live');
+  statusText.textContent = 'Standby';
+  startBtn.textContent = 'Start camera';
+  log('Camera stopped', 'sys');
+}
+
+startBtn.addEventListener('click', () => {
+  if (running) stopCamera();
+  else startCamera();
+});
+
+resetBtn.addEventListener('click', () => {
+  counts = {};
+  trackedObjects = [];
+  renderCounts();
+  log('Ledger reset', 'sys');
+});
+</script>
+</body>
+</html>
